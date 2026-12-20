@@ -37,18 +37,14 @@ from peft import (
 
 from trl import (
     SFTTrainer,
-    GRPOTrainer, 
-    DistillationTrainer,
     SFTConfig
 )
 
 @dataclass(slots=True)
-class DistillModelsInit:
-    student_base_model: PreTrainedModel
-    student_tokenizer: TokenizersBackend
-    teacher_base_model: PreTrainedModel
-    teacher_tokenizer: TokenizersBackend
-    student_peft_model: PeftModel
+class SFTInit:
+    base_model: PreTrainedModel
+    tokenizer: TokenizersBackend
+    peft_model: PeftModel
 
 @dataclass(slots=True)
 class DatasetPipe:
@@ -83,36 +79,28 @@ def _memory_cleaner(to_clean: list) -> None:
 
     return
 
-def distill_model_init(student: str, teacher: str) -> ModelsInit:
+def sft_model_init(
+    model: str, 
+    tokenizer: str, 
+    adapter: str, 
+    quantize_8: bool = False, 
+    quantize_4: bool = False
+) -> SFTInit | Literal[False]:
 
-    quantize_config: BitsAndBytesConfig = BitsAndBytesConfig(load_in_8bit=True)
+    if (quantize_8 and quantize_4):
+        print("Cannot quantize with two formats at the same time")
+        return False
+        
+    quantize_config: BitsAndBytesConfig = BitsAndBytesConfig(load_in_8bit=quantize_8, load_in_4bit=quantize_4)
 
-    student_model: PreTrainedModel = AutoModelForCausalLM.from_pretrained(student, quantization_config=quantize_config, device_map="auto")
-    student_tokenizer: TokenizersBackend = AutoTokenizer.from_pretrained(student)
+    model: PreTrainedModel = AutoModelForCausalLM.from_pretrained(student, quantization_config=quantize_config, device_map="auto")
+    tokenizer: TokenizersBackend = AutoTokenizer.from_pretrained(student)
+    peft_model = get_peft_model(model, lora_config, adapter_name=adapter)
 
-    teacher_model: PreTrainedModel = AutoModelForCausalLM.from_pretrained(teacher, quantization_config=quantize_config, device_map="auto") 
-    teacher_tokenizer: TokenizersBackend = AutoTokenizer.from_pretrained(teacher) 
-
-    if hasattr(teacher_model, "visual") and teacher_model:
-
-        print("Vision encoder layer detected, possible increase in memory.")
-        print("Cleaning model initialization..")
-
-        _memory_cleaner([teacher_model, teacher_tokenizer, student_model, student_tokenizer, quantize_config])
-        print("Re-run again")
-        return
-
-    elif not hasattr(teacher_model, "visual") and teacher_model:
-        print("No vision encoder layer detected.")
-
-    student_peft_model = get_peft_model(student_model, lora_config, adapter_name="adapter")
-
-    return DistillModelsInit(
-        student_base_model=student_model,
-        student_tokenizer=student_tokenizer,
-        teacher_base_model=teacher_model,
-        teacher_tokenizer=teacher_tokenizer,
-        student_peft_model=student_peft_model
+    return SFTModelsInit(
+        base_model=model,
+        tokenizer=tokenizer,
+        peft_model=peft_model
     )
 
 def _config_iter(dataset_repo: str, configs: list[str], cols_remove: list[str) -> list[Dataset] | tuple[list[Dataset], list[DatasetNotFoundError]]:
@@ -169,58 +157,40 @@ def dataset_pipeline(dataset_repo: str) -> DatasetPipe | Literal[False]:
         ug_physics_unlisted=unlisted
         )
 
-def sft_train(model: PreTrainedModel, ds: Dataset, tokenizer, quantize=None):
+def sft_train(
+    model: PreTrainedModel, 
+    ds: Dataset, 
+    tokenizer, 
+    quantize=None,
+    config: SFTConfig
+):
 
     sft_trainer: SFTTrainer = SFTTrainer(
         model=student_model,
-        args=SFTConfig(bf16=False, fp16=False),
+        args=config,
         train_dataset=ds
     )
 
     trained: TrainOutput = sft_trainer.train()
 
-def grpo_train(model: PreTrainedModel, ds: Dataset, tokenizer, quantize=None):
-
-    grpo_trainer: GRPOTrainer = GRPOTrainer(
-        model=model,
-        train_dataset=ds,
-        processing_class=tokenizer
-    )
-
-def distill_train(student_model: PreTrainedModel, teacher_model: PreTrainedModel, ds: Dataset, tokenizer, quantize=None):
-  
-    distill_trainer: DistillationTrainer = DistillationTrainer(
-        student_model,
-        teacher_model,
-        args=(
-            model_init_kwargs={
-                "quantize_config": BitsAndBytesConfig(load_in_8bit=True)
-            },
-            teacher_model_init_kwargs={
-                "quantize_config": BitsAndBytesConfig(load_in_8bit=True)
-            },
-        ),
-        train_dataset=ds,
-        eval_dataset=None,
-        processing_class=tokenizer,
-        peft_config=None,
-    )
-
-def generate(model, tokenizer, dataset):
+def generate(model, tokenizer, dataset, target_col: str, feat_cols: list):
 
     tokenizer.padding_side = "left"
 
- #   topic_all          = dataset["topic"]
- #   problem_all        = dataset["problem"]   
- #   solution_all       = dataset["solution"]        
- #   answers_latex_all  = dataset["answers"]     
- #   n                  = len(problem_all)
+    feat_col_dict = {}
+    target_n_rows: int = 0
+    target_col = dataset[target_col]
+    target_n_rows = len(dataset[col])
+
+    for col in feat_col:
+        feat_col_dict[col] = dataset[col]
 
     results = []
+    
     for start in range(0, n):
 
-        prompts = problem_all[start:start + n]
-        topics = topic_all[start:start + n]
+        target_rows = target_col[start:start + target_n_rows]
+#        topics = topic_all[start:start + n]
         inputs = tokenizer(prompts, return_tensors="pt", padding=True).to(model.device)
 
         with torch.no_grad():
@@ -251,32 +221,3 @@ def generate(model, tokenizer, dataset):
     with open("results.json", "w", encoding="utf-8") as f:
         for row in results:
             f.write(orjson.dumps(row, ensure_ascii=False) + "\n")
-
-if __name__ == "__main__":
-
-    set_seed(42)
-
-    device = "CUDA" if torch.cuda.is_available() else "CPU"
-    print(device)
-
-    models: ModelsInit = model_init("qwen/Qwen2.5-1.5B", "qwen/Qwen3.8-27B")
-    datasets: DatasetPipe = dataset_pipeline("UGPhysics/ugphysics")
-
-    student: tuple[PreTrainedModel, TokenizersBackend] = (models.student_base_model, models.student_tokenizer)
-    teacher: tuple[PreTrainedModel, TokenizersBackend] = (models.teacher_base_model, models.teacher_tokenizer)
-    peft: PeftModel = models.student_peft_model
-
-    if not (datasets.ug_physics_datasets):
-        print("No dataset config name found.")
-        sys.exit(0)
-
-    print(datasets.ug_physics_unlisted)
-    
-    peft_model_result = train(peft, datasets.ug_physics_datasets)
-    print(peft_model_result)
-
-    peft.save_pretrained("Fine-tuned Student")   
-    finetuned_student: PeftModelForCausalLM = PeftModel.from_pretrained(student[0], "Fine-tuned Student")
-
-    with torch.inference_mode():
-        finetuned_student.eval()
