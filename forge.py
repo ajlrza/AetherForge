@@ -1,6 +1,4 @@
-import numpy as np
-
-import torch, orjson, sys
+import orjson, sys
 
 from dataclasses import dataclass
 
@@ -20,34 +18,6 @@ from datasets import (
 class DatasetPipe:
     datasets: list[Dataset]
     unlisted: list[DatasetNotFoundError]
-
-def _memory_cleaner(to_clean: list) -> None:
-
-    if len(to_clean) > 1:
-        for object in to_clean:
-            del object
-
-    del to_clean[0]
-
-    torch.cuda.empty_cache()
-
-    for i in range(torch.cuda.device_count()):
-
-        device_name: str = torch.cuda.get_device_name(i)
-        free_mem, total_mem = torch.cuda.mem_get_info(i)
-
-        used_mem: int = total_mem - free_mem
-        allocated: int = torch.cuda.memory_allocated(i)
-
-        reserved: int = torch.cuda.memory_reserved(i)
-        to_gb: float = lambda b: b / (1024 ** 3)
-        
-        print(f"GPU {i}: {device_name}")
-        print(f"Memory Used : {to_gb(used_mem):.2f} GB / {to_gb(total_mem):.2f} GB")
-        print(f"Memory Allocated   : {to_gb(allocated):.2f} GB")
-        print(f"Memory Reserved    : {to_gb(reserved):.2f} GB\n")
-
-    return
 
 def _config_iter(dataset_repo: str, configs: list[str], cols_remove: list[str) -> list[Dataset] | tuple[list[Dataset], list[DatasetNotFoundError]]:
 
