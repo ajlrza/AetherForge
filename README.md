@@ -1,8 +1,6 @@
-​# hf-config-inspector 
+​hf-config-inspector is a pre-training data staging utility to inspect datasets beforehand and drop anomalous data if possible. 
 
-hf-config-inspector is a focused pre-training data staging utility built around typed slots=True pipeline contracts (DatasetPipe). 
-
-Instead of crashing when a single Hugging Face subset fails to load or has unexpected structure, it branches cleanly on config cardinality (0, 1, or multiple configs), applies column filtering per subset, and separates valid Dataset objects from failed/unlisted configs so ingestion issues are visible up front.
+Instead of crashing when a single Hugging Face subset fails to load or has unexpected structure, it branches cleanly on config cardinality (0, 1, or multiple configs), applies column filtering per subset, and separates valid Dataset objects from failed configs so ingestion issues are visible up front.
 
 ​Key Features
 
